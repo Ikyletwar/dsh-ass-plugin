@@ -1001,6 +1001,8 @@ class SwarmEngine {
     const messages = [createUserMessage({ content: [{ type: 'text', text: promptText }], source: { kind: 'user' } })];
     let finalText = '';
     let invalidStreak = 0;
+    let noToolStreak = 0;
+    const requireFinish = Boolean(member.isWriter);
     member._tokenBoost = member._tokenBoost || 1;
     for (let turn = 1; turn <= maxTurns; turn++) {
       await this.waitIfPaused();
@@ -1049,7 +1051,25 @@ class SwarmEngine {
         tools: toolsUsed,
       });
       if (member.activity.length > 24) member.activity.splice(0, member.activity.length - 24);
-      if (!calls.length) break;
+      if (!calls.length) {
+        if (!requireFinish || member.finished) break;
+        noToolStreak++;
+        const finishKind = String(result.finish || '').toLowerCase();
+        if (/(length|max|token)/.test(finishKind)) {
+          member._tokenBoost = Math.min(2.5, (member._tokenBoost || 1) * 1.5);
+        }
+        if (noToolStreak >= 2) {
+          member.status = 'error';
+          this.touch();
+          throw new Error(`agen ${member.name} berhenti tanpa tool-call/finish_task${finishKind ? ' (finish: ' + finishKind + ')' : ''}; pekerjaan belum selesai`);
+        }
+        messages.push(createUserMessage({
+          content: [{ type: 'text', text: 'You ended your turn without any tool call and without finish_task. Your assignment is NOT complete. Do not just describe what you will do: continue now by calling workspace_io (read/list/write/append/run), verify the files exist, then call finish_task with the summary of actual artifacts.' }],
+          source: { kind: 'user' },
+        }));
+        continue;
+      }
+      noToolStreak = 0;
       for (const call of calls) {
         let output;
         let isError = false;
@@ -1083,7 +1103,7 @@ class SwarmEngine {
           invalidStreak++;
           member._tokenBoost = Math.min(2.5, (member._tokenBoost || 1) * 1.5);
           messages.push(createUserMessage({
-            content: [{ type: 'text', text: 'PERBAIKI: panggilan tool sebelumnya gagal di-parse karena argumen JSON tidak valid/terpotong. Jangan mengulang panggilan yang sama; pecah file menjadi beberapa tulisan kecil atau pakai action=run dengan heredoc, dan pastikan JSON valid.' }],
+            content: [{ type: 'text', text: 'PERBAIKI: panggilan tool sebelumnya gagal di-parse karena argumen JSON tidak valid/terpotong. Jangan mengulang panggilan yang sama; pecah file menjadi beberapa tulisan kecil dengan action=write/append dan pastikan JSON valid.' }],
             source: { kind: 'user' },
           }));
         } else {
@@ -1093,7 +1113,12 @@ class SwarmEngine {
       }
       if (member.finished || invalidStreak >= 3) break;
     }
-    if (finalText) member.output = truncate(finalText, 6000);
+    if (finalText && (!member.finished || !member.output)) member.output = truncate(finalText, 6000);
+    if (requireFinish && !member.finished) {
+      member.status = 'error';
+      this.touch();
+      throw new Error(`agen ${member.name} berakhir tanpa finish_task; pekerjaan belum dianggap selesai`);
+    }
     member.status = 'done';
     this.touch();
     return member.output;
@@ -1614,8 +1639,10 @@ class SwarmEngine {
           gate = this.runAcceptanceGate();
         }
         this.gate = gate;
+        const failedWriters = [...this.members.values()].filter((member) => member.isWriter && member.status === 'error');
         let effective;
-        if (gate.verdict === 'FAIL' || qa.verdict === 'FAIL') effective = 'FAIL';
+        if (failedWriters.length) effective = 'FAIL';
+        else if (gate.verdict === 'FAIL' || qa.verdict === 'FAIL') effective = 'FAIL';
         else if (gate.verdict === 'PASS') effective = 'PASS';
         else effective = qa.verdict;
         this.qa = { verdict: qa.verdict, report: qa.report, round };
@@ -1623,7 +1650,10 @@ class SwarmEngine {
         const gateNote = gate.checks.length
           ? ` Gate: ${gate.verdict} (${gate.checks.filter((check) => check.ok).length}/${gate.checks.length} cek lulus).`
           : ' Gate: tidak ada acceptance check.';
-        this.warSay(null, `QA: ${effective}.${gateNote}`, effective === 'PASS' ? 'done' : 'warning');
+        const failedNote = failedWriters.length
+          ? ` Agen gagal: ${failedWriters.map((member) => member.name).join(', ')}.`
+          : '';
+        this.warSay(null, `QA: ${effective}.${gateNote}${failedNote}`, effective === 'PASS' ? 'done' : 'warning');
         if (effective === 'PASS') { this.verdict = 'PASS'; break; }
         if (round >= this.maxRounds) break;
         if (effective === 'UNKNOWN' && !qa.fixes.length) break;

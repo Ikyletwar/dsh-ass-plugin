@@ -76,13 +76,14 @@ Alur `run()`:
    - `runWaves()` — batch task yang dependency-nya selesai (maks 3 paralel), maks 12 wave. Tiap anggota:
      - `buildMemberPrompt` (brief, rencana, pesan War Room terkait, inbox); workspace root `${this.cwd}`.
      - `runAgentTurn` — loop LLM dengan tools; `thinking` di-stream ke `member.thinking` (≤7000 char), dipotong & dibersihkan setelah turn selesai; hanya output akhir dibagikan. Timeout per panggilan LLM 180 dtk.
+       - Untuk agen penulis (`isWriter`), `done` hanya sah lewat `finish_task`. Balasan teks tanpa tool-call di-nudge maksimal sekali (bila `finish` length/max/token, token cap dinaikkan); streak kedua menandai agen `error`. Loop yang habis tanpa `finish_task` juga menjadi `error`.
      - Output dibatasi 6000 char, pesan 3500 char, hasil tool 12000 char.
      - `setMemberDeps` retry otomatis sekali bila status `error`.
      - Setelah wave: `checkpoint('setelah wave')`.
    - Acceptance gate deterministik (`runAcceptanceGate`) dijalankan lebih dulu; bila FAIL, auditor LLM dilewati dan gate FAIL menjadi verdict ronde.
    - War Room `— Round n/maxRounds: QA audit —` lalu `runQa` (bila gate belum gagal).
      - QA wajib menjalankan perintah verifikasi nyata (`workspace_io` action `run`) dan membaca file; tidak boleh percaya ringkasan; memberi `VERDICT: PASS|FAIL` + `FIX: <agen>: <instruksi>`.
-      - Verdict efektif: `FAIL` bila gate atau QA FAIL; `PASS` bila gate PASS dan QA tidak FAIL; selain itu mengikuti QA. `PASS` → selesai (`verdict = PASS`).
+      - Verdict efektif: `FAIL` bila ada agen penulis `error` atau gate/QA FAIL; `PASS` bila agen penulis tidak ada yang error, gate PASS, dan QA tidak FAIL; selain itu mengikuti QA. `PASS` → selesai (`verdict = PASS`).
      - FAIL → `applyFixes` mengirim instruksi ke anggota penulis terkait, `runWaves` ulang, `checkpoint('round n: perbaikan dari QA')`.
      - Ronde mencapai `maxRounds` → berhenti.
 5. `finalSummary()` — ringkasan akhir LLM (fallback draft bila error).

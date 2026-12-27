@@ -7,6 +7,7 @@ Plugin **DeepSeek Harness (DSH)** untuk menjalankan satu misi dengan swarm agen 
 ## Fitur
 
 - **Tool `run_autonomous_swarm_studio`** — satu panggilan dari percakapan berisi `mission_objective` (opsional `context_from_chat`).
+- **Anti selesai palsu** — agen penulis hanya berstatus `done` setelah memanggil `finish_task`; balasan teks tanpa tool-call akan dinudge/ulang, dan agen yang tetap gagal memaksa misi berstatus `NEEDS_REVIEW`, bukan `DONE`.
 - **Lead planner adaptif** — menyusun DAG `{ approach, risks, tasks[] }` dengan dependency; fallback ke rencana cadangan bila JSON tidak valid.
 - **Workspace bersama** — agen menulis langsung di root proyek sesi. Path relatif wajib; `..` dan path absolut ditolak. Ada baseline file, daftar artefak, dan log per agen.
 - **Menulis file yang andal** — `workspace_io` `action=write`/`append` menerima hingga 2 MB per operasi; agen dilarang memakai heredoc untuk menulis file (perintah shell dibatasi 12.000 karakter).
