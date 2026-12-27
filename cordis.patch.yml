@@ -1,0 +1,3 @@
+- insert:
+    - id: ass-swarm-studio
+      name: '@local/ass-plugin'
